@@ -1,5 +1,6 @@
 import { isbot } from 'isbot';
 import clickhouse from '@/lib/clickhouse';
+import { detectBot } from '@/lib/bot-detection';
 import { type CollectionCache, resolveIdentifiedSession } from '@/lib/collection-session';
 import { CACHE_TOKEN_TYPE, COLLECTION_TYPE, EVENT_TYPE, FIELD_LENGTH } from '@/lib/constants';
 import { hash, secret } from '@/lib/crypto';
@@ -10,6 +11,7 @@ import { fetchWebsite } from '@/lib/load';
 import { parseRequest } from '@/lib/request';
 import { badRequest, forbidden, json, serverError } from '@/lib/response';
 import { safeDecodeURI, safeDecodeURIComponent } from '@/lib/url';
+import { saveBotEvent } from '@/queries/sql/bot-detection/saveBotEvent';
 import {
   createSession,
   saveEvent,
@@ -172,6 +174,57 @@ export async function POST(request: Request) {
         urlPath = urlPath.replace(/(?!^)\/(?=(#.*)?$)/, '');
       }
 
+      const decodedUrlPath = safeDecodeURI(urlPath);
+
+      // --- Bot detection: fingerprint match + trajectory pattern ---
+      const botResult = detectBot(ip, userAgent, browser, os, sourceId, urlPath);
+
+      if (botResult.isBot) {
+        const eventType = linkId
+          ? EVENT_TYPE.linkEvent
+          : pixelId
+            ? EVENT_TYPE.pixelEvent
+            : name
+              ? EVENT_TYPE.customEvent
+              : EVENT_TYPE.pageView;
+
+        await saveBotEvent({
+          websiteId: sourceId,
+          sessionId,
+          visitId,
+          eventType,
+          createdAt,
+          pageTitle: safeDecodeURIComponent(title),
+          hostname: hostname || urlDomain,
+          urlPath: decodedUrlPath,
+          urlQuery,
+          referrerDomain,
+          distinctId,
+          browser,
+          os,
+          device,
+          screen,
+          language,
+          country,
+          region,
+          city,
+          eventName: name,
+          detectionReason: botResult.reason,
+          matchedIp: botResult.matchedRule?.ip,
+          matchedBrowser: botResult.matchedRule?.browser,
+          matchedOs: botResult.matchedRule?.os,
+          userAgent,
+          clientIp: ip,
+        });
+
+        // Return a normal response — do not tip off the bot.
+        const token = createToken(
+          { websiteId, sessionId, visitId, iat, sessionLinkId, type: CACHE_TOKEN_TYPE },
+          secret(),
+        );
+        return json({ cache: token, sessionId, visitId });
+      }
+
       if (referrer) {
         // Canonicalize the event domain (lowercase, punycode, no port) so it
         // compares correctly against the parsed referrer hostname
@@ -214,7 +267,7 @@ export async function POST(request: Request) {
         // Page
         pageTitle: safeDecodeURIComponent(title),
         hostname: hostname || urlDomain,
-        urlPath: safeDecodeURI(urlPath),
+        urlPath: decodedUrlPath,
         urlQuery,
         referrerPath: safeDecodeURI(referrerPath),
         referrerQuery,
@@ -252,6 +305,31 @@ export async function POST(request: Request) {
         twclid,
       });
     } else if (type === COLLECTION_TYPE.identify) {
+      // --- Bot detection for identify (fingerprint-only, no trajectory) ---
+      const botResult = detectBot(ip, userAgent, browser, os, sourceId, '');
+
+      if (botResult.isBot) {
+        await saveBotEvent({
+          websiteId: sourceId,
+          sessionId,
+          visitId,
+          eventType: EVENT_TYPE.customEvent,
+          createdAt,
+          urlPath: '',
+          distinctId,
+          browser,
+          os,
+          device,
+          language,
+          detectionReason: `identify_${botResult.reason}`,
+          matchedIp: botResult.matchedRule?.ip,
+          matchedBrowser: botResult.matchedRule?.browser,
+          matchedOs: botResult.matchedRule?.os,
+          userAgent,
+          clientIp: ip,
+        });
+      }
+
       if (websiteId && distinctId) {
         const newLinkId = hash(sessionId, distinctId);
 
@@ -292,6 +370,38 @@ export async function POST(request: Request) {
       const base = hostname ? `https://${hostname}` : 'https://localhost';
       const currentUrl = new URL(url, base);
       const urlPath = currentUrl.pathname === '/undefined' ? '' : currentUrl.pathname;
+
+      // --- Bot detection for performance (fingerprint-only, no trajectory) ---
+      const botResult = detectBot(ip, userAgent, browser, os, sourceId, '');
+
+      if (botResult.isBot) {
+        await saveBotEvent({
+          websiteId: sourceId,
+          sessionId,
+          visitId,
+          eventType: EVENT_TYPE.performance,
+          createdAt,
+          urlPath,
+          pageTitle: safeDecodeURIComponent(title),
+          browser,
+          os,
+          device,
+          language,
+          detectionReason: `performance_${botResult.reason}`,
+          matchedIp: botResult.matchedRule?.ip,
+          matchedBrowser: botResult.matchedRule?.browser,
+          matchedOs: botResult.matchedRule?.os,
+          userAgent,
+          clientIp: ip,
+        });
+
+        // Return a normal response — do not tip off the bot.
+        const token = createToken(
+          { websiteId, sessionId, visitId, iat, sessionLinkId, type: CACHE_TOKEN_TYPE },
+          secret(),
+        );
+        return json({ cache: token, sessionId, visitId });
+      }
 
       await saveEvent({
         websiteId: sourceId,

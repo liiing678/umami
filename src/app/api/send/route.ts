@@ -1,5 +1,6 @@
 import { isbot } from 'isbot';
 import clickhouse from '@/lib/clickhouse';
+import redis from '@/lib/redis';
 import { type CollectionCache, resolveIdentifiedSession } from '@/lib/collection-session';
 import { CACHE_TOKEN_TYPE, COLLECTION_TYPE, EVENT_TYPE, FIELD_LENGTH } from '@/lib/constants';
 import { hash, secret } from '@/lib/crypto';
@@ -19,6 +20,19 @@ import {
   updateSession,
 } from '@/queries/sql';
 import { collectionSchema } from './request-schema';
+
+const DEDUP_TTL = 30;
+
+function dedupKey({
+  websiteId,
+  sessionId,
+  visitId,
+  urlPath,
+  eventType,
+  eventName,
+}: { websiteId: string; sessionId: string; visitId: string; urlPath: string; eventType: number; eventName?: string }) {
+  return `dedup:evt:${websiteId}:${sessionId}:${visitId}:${urlPath}:${eventType}:${eventName ?? ''}`;
+}
 
 export async function POST(request: Request) {
   try {
@@ -204,6 +218,25 @@ export async function POST(request: Request) {
             ? EVENT_TYPE.customEvent
             : EVENT_TYPE.pageView;
 
+      const eventDedup = dedupKey({
+        websiteId: sourceId,
+        sessionId,
+        visitId,
+        urlPath: safeDecodeURI(urlPath),
+        eventType,
+        eventName: name,
+      });
+
+      if (redis.enabled) {
+        if (await redis.client.get(eventDedup)) {
+          const token = createToken(
+            { websiteId, sessionId, visitId, iat, sessionLinkId, type: CACHE_TOKEN_TYPE },
+            secret(),
+          );
+          return json({ cache: token, sessionId, visitId });
+        }
+      }
+
       await saveEvent({
         websiteId: sourceId,
         sessionId,
@@ -251,6 +284,10 @@ export async function POST(request: Request) {
         lifatid,
         twclid,
       });
+
+      if (redis.enabled) {
+        await redis.client.set(eventDedup, 1, DEDUP_TTL).catch(() => {});
+      }
     } else if (type === COLLECTION_TYPE.identify) {
       if (websiteId && distinctId) {
         const newLinkId = hash(sessionId, distinctId);
@@ -297,7 +334,7 @@ export async function POST(request: Request) {
         websiteId: sourceId,
         sessionId,
         visitId,
-        urlPath,
+        urlPath: safeDecodeURI(urlPath),
         pageTitle: safeDecodeURIComponent(title),
         eventType: EVENT_TYPE.performance,
         browser,

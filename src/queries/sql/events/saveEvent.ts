@@ -103,7 +103,8 @@ async function relationalQuery({
   fcp,
   ttfb,
 }: SaveEventArgs) {
-  const websiteEventId = uuid();
+  const createdAtMs = createdAt ? createdAt.getTime() : Date.now();
+  const websiteEventId = uuid(sessionId, visitId, urlPath, urlQuery ?? '', String(eventType), pageTitle ?? '', String(createdAtMs));
 
   const row = {
     id: websiteEventId,
@@ -138,7 +139,55 @@ async function relationalQuery({
     ttfb,
     createdAt,
   };
-  await prisma.client.websiteEvent.create({ data: row });
+
+  await prisma.writeRawQuery(
+    `
+    insert into website_event (
+      event_id,
+      website_id,
+      session_id,
+      visit_id,
+      url_path,
+      url_query,
+      utm_source,
+      utm_medium,
+      utm_campaign,
+      utm_content,
+      utm_term,
+      referrer_path,
+      referrer_query,
+      referrer_domain,
+      page_title,
+      gclid,
+      fbclid,
+      msclkid,
+      ttclid,
+      li_fat_id,
+      twclid,
+      event_type,
+      event_name,
+      tag,
+      hostname,
+      lcp,
+      inp,
+      cls,
+      fcp,
+      ttfb,
+      created_at
+    )
+    values (
+      {{id}}, {{websiteId}}, {{sessionId}}, {{visitId}}, {{urlPath}}, {{urlQuery}},
+      {{utmSource}}, {{utmMedium}}, {{utmCampaign}}, {{utmContent}}, {{utmTerm}},
+      {{referrerPath}}, {{referrerQuery}}, {{referrerDomain}}, {{pageTitle}},
+      {{gclid}}, {{fbclid}}, {{msclkid}}, {{ttclid}}, {{lifatid}}, {{twclid}},
+      {{eventType}}, {{eventName}}, {{tag}}, {{hostname}},
+      {{lcp}}, {{inp}}, {{cls}}, {{fcp}}, {{ttfb}}, {{createdAt}}
+    )
+    on conflict (event_id) do nothing
+    `,
+    row,
+    'saveEvent',
+  );
 
   if (eventData) {
     await saveEventData({
@@ -218,7 +267,8 @@ async function clickhouseQuery({
 }: SaveEventArgs) {
   const { insert, getUTCString } = clickhouse;
   const { sendMessage } = kafka;
-  const eventId = uuid();
+  const createdAtMs = createdAt ? createdAt.getTime() : Date.now();
+  const eventId = uuid(sessionId, visitId, urlPath, urlQuery ?? '', String(eventType), pageTitle ?? '', String(createdAtMs));
 
   const message = {
     website_id: websiteId,

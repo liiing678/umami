@@ -81,6 +81,20 @@ async function relationalQuery(
     where we.website_id = {{websiteId::uuid}}
           and we.created_at between {{startDate}} and {{endDate}}
           and we.created_at < e.max_dt
+          and (
+            (we.referrer_domain != '' and we.referrer_domain != regexp_replace(we.hostname, '^www.', ''))
+            or coalesce(we.utm_source, '') != ''
+            or coalesce(we.utm_medium, '') != ''
+            or coalesce(we.utm_campaign, '') != ''
+            or coalesce(we.utm_content, '') != ''
+            or coalesce(we.utm_term, '') != ''
+            or coalesce(we.gclid, '') != ''
+            or coalesce(we.fbclid, '') != ''
+            or coalesce(we.msclkid, '') != ''
+            or coalesce(we.ttclid, '') != ''
+            or coalesce(we.li_fat_id, '') != ''
+            or coalesce(we.twclid, '') != ''
+          )
     group by e.session_id)`;
   }
 
@@ -255,6 +269,20 @@ async function clickhouseQuery(
       ) we
       on we.session_id = e.session_id
       where we.created_at < e.max_dt
+        and (
+          (we.referrer_domain != '' and we.referrer_domain != hostname)
+          or we.utm_source != ''
+          or we.utm_medium != ''
+          or we.utm_campaign != ''
+          or we.utm_content != ''
+          or we.utm_term != ''
+          or we.gclid != ''
+          or we.fbclid != ''
+          or we.msclkid != ''
+          or we.ttclid != ''
+          or we.li_fat_id != ''
+          or we.twclid != ''
+        )
       group by e.session_id)
       `;
   }

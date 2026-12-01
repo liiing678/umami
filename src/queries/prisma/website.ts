@@ -203,6 +203,12 @@ export async function createWebsite(
   });
 }
 
+async function invalidateWebsiteCache(websiteId: string) {
+  if (redis.enabled) {
+    await redis.client.del(`website:${websiteId}`);
+  }
+}
+
 export async function updateWebsite(
   websiteId: string,
   data: Prisma.WebsiteUpdateInput | Prisma.WebsiteUncheckedUpdateInput,
@@ -214,10 +220,7 @@ export async function updateWebsite(
     data,
   });
 
-  // Collection reads the website from Redis, so drop it after any change (e.g. a transfer).
-  if (redis.enabled) {
-    await redis.client.del(`website:${websiteId}`);
-  }
+  await invalidateWebsiteCache(websiteId);
 
   return website;
 }
@@ -253,10 +256,7 @@ export async function transferWebsite(
     return updated;
   }) as unknown as Promise<Website>);
 
-  // Collection reads the website from Redis, so drop it after the transfer.
-  if (redis.enabled) {
-    await redis.client.del(`website:${websiteId}`);
-  }
+  await invalidateWebsiteCache(websiteId);
 
   return website;
 }

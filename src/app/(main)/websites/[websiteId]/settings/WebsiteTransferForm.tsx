@@ -30,7 +30,7 @@ export function WebsiteTransferForm({
   const { user } = useLoginQuery();
   const website = useWebsite();
   const { t, labels, messages, getErrorMessage } = useMessages();
-  const { mutateAsync, error, isPending } = useUpdateQuery(`/websites/${websiteId}/transfer`);
+  const { mutateAsync, error, isPending, touch } = useUpdateQuery(`/websites/${websiteId}/transfer`);
   const { data: teams, isLoading } = useUserTeamsQuery(user.id);
   const isTeamWebsite = !!website?.teamId;
 
@@ -50,6 +50,8 @@ export function WebsiteTransferForm({
       },
       {
         onSuccess: async () => {
+          touch('websites');
+          touch(`website:${websiteId}`);
           onSave?.();
           onClose?.();
         },

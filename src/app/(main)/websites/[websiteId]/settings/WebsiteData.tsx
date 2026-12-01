@@ -38,6 +38,7 @@ export function WebsiteData({ websiteId, onSave }: { websiteId: string; onSave?:
 
   const handleSave = () => {
     touch('websites');
+    touch(`website:${websiteId}`);
     onSave?.();
     router.push(renderUrl(`/websites`));
   };

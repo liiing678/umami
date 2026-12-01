@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { parseRequest } from '@/lib/request';
 import { json, unauthorized } from '@/lib/response';
 import { pagingParams, reportTypeParam } from '@/lib/schema';
-import { canViewAuthenticatedWebsite } from '@/permissions';
+import { canViewWebsite, canViewWebsiteSection, getReportSection } from '@/permissions';
 import { getReports } from '@/queries/prisma';
 
 export async function GET(
@@ -23,7 +23,12 @@ export async function GET(
   const { websiteId } = await params;
   const { type, page, pageSize, search } = query;
 
-  if (!(await canViewAuthenticatedWebsite(auth, websiteId))) {
+  const section = getReportSection(type);
+  const canView = section
+    ? await canViewWebsiteSection(auth, websiteId, section)
+    : await canViewWebsite(auth, websiteId);
+
+  if (!canView) {
     return unauthorized();
   }
 

@@ -6,7 +6,7 @@ import { pagingParams, reportSchema, reportTypeParam } from '@/lib/schema';
 import {
   getReportSection,
   canUpdateWebsite,
-  canViewAuthenticatedWebsite,
+  canViewWebsite,
   canViewWebsiteSection,
 } from '@/permissions';
 import { createReport, getReports } from '@/queries/prisma';
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
   const section = getReportSection(type);
   const canView = section
     ? await canViewWebsiteSection(auth, websiteId, section)
-    : await canViewAuthenticatedWebsite(auth, websiteId);
+    : await canViewWebsite(auth, websiteId);
 
   if (!canView) {
     return unauthorized();

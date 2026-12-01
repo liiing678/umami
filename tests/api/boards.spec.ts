@@ -324,4 +324,145 @@ test.describe('Dashboard', () => {
     });
     expect(anonymous.status).toBe(401);
   });
+
+});
+
+test.describe('Board share + saved report consistency', () => {
+  test.describe.configure({ mode: 'serial' });
+
+  let boardId = '';
+  let shareSlug = '';
+  let goalId = '';
+  const createdBoardIds: string[] = [];
+
+  test.afterAll(async ({ admin }) => {
+    for (const id of createdBoardIds) {
+      await admin.del(`/api/boards/${id}`);
+    }
+  });
+
+  test('a team board share exposes saved reports consistently between listing and single access', async ({
+    admin,
+    user,
+    share,
+    seed,
+    api,
+  }) => {
+    // Create a goal report on the team website (seed.website is admin-owned, not team-owned;
+    // we use seed.team and create a goal on a team-contributed website via admin).
+    const goalResp = await admin.post('/api/reports', {
+      websiteId: seed.website.id,
+      type: 'goal',
+      name: 'shared-goal',
+      description: 'goal for share test',
+      parameters: {},
+    });
+
+    expect(goalResp.status).toBe(200);
+    goalId = goalResp.body.id;
+
+    // Create a team board referencing the seeded website.
+    const boardResp = await admin.post('/api/boards', {
+      type: 'website',
+      name: 'share-consistency-board',
+      description: '',
+      teamId: seed.team.id,
+      parameters: { websiteId: seed.website.id, rows: [] },
+    });
+
+    expect(boardResp.status).toBe(200);
+    boardId = boardResp.body.id;
+    createdBoardIds.push(boardId);
+
+    // Share the board.
+    const shareResp = await admin.post(`/api/boards/${boardId}/shares`, {
+      name: 'consistency-share',
+    });
+
+    expect(shareResp.status).toBe(200);
+    shareSlug = shareResp.body.slug;
+
+    // Resolve the share to get a token.
+    const resolved = await api.get(`/api/share/${shareSlug}`);
+
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.websiteIds).toContain(seed.website.id);
+
+    const shareClient = await share(shareSlug);
+
+    // The report listing for goals must succeed.
+    const listResp = await shareClient.get(
+      `/api/websites/${seed.website.id}/goals`,
+    );
+
+    expect(listResp.status).toBe(200);
+    expect(listResp.body.data.map((r: any) => r.id)).toContain(goalId);
+
+    // The individual report fetch must also succeed (same permission model).
+    const singleResp = await shareClient.get(
+      `/api/websites/${seed.website.id}/goals/${goalId}`,
+    );
+
+    expect(singleResp.status).toBe(200);
+    expect(singleResp.body.id).toBe(goalId);
+
+    // The goal stats endpoint (used by board components) must succeed.
+    const statsResp = await shareClient.get(
+      `/api/websites/${seed.website.id}/goals/${goalId}/stats`,
+      { startAt: seed.range.startAt, endAt: Date.now() },
+    );
+
+    expect(statsResp.status).toBe(200);
+  });
+
+  test("a team board share does not expose a member's personal website entities", async ({
+    admin,
+    user,
+    share,
+    seed,
+    api,
+  }) => {
+    // Create a team board.
+    const boardResp = await admin.post('/api/boards', {
+      type: 'mixed',
+      name: 'team-filter-board',
+      description: '',
+      teamId: seed.team.id,
+      parameters: {
+        rows: [
+          {
+            id: 'row-1',
+            columns: [
+              {
+                id: 'col-1',
+                component: {
+                  type: 'WebsiteChart',
+                  entityType: 'website',
+                  entityId: seed.website2.id,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(boardResp.status).toBe(200);
+    createdBoardIds.push(boardResp.body.id);
+
+    // Share the board.
+    const shareResp = await admin.post(`/api/boards/${boardResp.body.id}/shares`, {
+      name: 'filter-share',
+    });
+
+    expect(shareResp.status).toBe(200);
+
+    // Resolve the share. website2 belongs to the seeded user, not the team,
+    // so it must be excluded from the token.
+    const resolved = await api.get(`/api/share/${shareResp.body.slug}`);
+
+    expect(resolved.status).toBe(200);
+    // team board must not leak member's personal site.
+    expect(resolved.body.websiteIds ?? []).not.toContain(seed.website2.id);
+  });
 });

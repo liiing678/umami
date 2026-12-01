@@ -90,13 +90,37 @@ test('canViewReport respects share section flags for saved funnel and goal repor
   ).resolves.toBe(true);
 });
 
-test('canViewReport denies share-token access to report types without a share section', async () => {
+test('canViewReport allows share-token access to report types without a share section when website is in share', async () => {
+  vi.mocked(canViewWebsite).mockResolvedValue(true);
+
   await expect(
     canViewReport(
       {
         shareToken: {
           shareType: ENTITY_TYPE.website,
           websiteId: 'website-1',
+          parameters: {},
+        },
+      },
+      {
+        id: 'report-1',
+        userId: 'owner-1',
+        websiteId: 'website-1',
+        type: 'heatmap',
+      } as any,
+    ),
+  ).resolves.toBe(true);
+});
+
+test('canViewReport denies share-token access to report types without a share section when website is not in share', async () => {
+  vi.mocked(canViewWebsite).mockResolvedValue(false);
+
+  await expect(
+    canViewReport(
+      {
+        shareToken: {
+          shareType: ENTITY_TYPE.website,
+          websiteId: 'website-other',
           parameters: {},
         },
       },
